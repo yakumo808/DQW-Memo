@@ -22,7 +22,7 @@ DQWを操作しながらメモを参照するためのWebアプリです。Edito
 
 ## 現在のアーキテクチャ
 
-フロントエンドはVanilla JavaScriptのES Modules、サーバーはPython標準ライブラリと外部コマンドffmpegで構成します。
+フロントエンドはVanilla JavaScriptのES Modules、既存renderサーバーはPython標準ライブラリと外部コマンドffmpegで構成します。追加のGoogle Drive機能だけGoogle公式ライブラリを使用し、未導入・未設定でも既存PiPを利用できます。
 
 | ファイル | 役割 |
 | --- | --- |
@@ -64,7 +64,7 @@ bytes変換・保存・保存後読戻しに失敗しても、取得済みの生
 
 ## 必要環境と起動
 
-- Python：サーバーは標準ライブラリを使用します。動作確認済みの具体的バージョンは未記録です。
+- Python 3.12以上：既存のジョブ削除処理でPath.is_junction()を使用します。今回のローカル自動テストはPython 3.12.14で確認しました。
 - ffmpeg：`libx264`、AAC、drawtext、lavfiを利用できるビルド。PATH上の `ffmpeg`、または環境変数 `FFMPEG` で実行ファイルを指定します。
 - 日本語フォント：現実装は `C:/Windows/Fonts/NotoSansJP-VF.ttf` を固定参照します。
 - iPhone Safariと、同一LANに接続されたサーバーPC。
@@ -159,3 +159,123 @@ IndexedDBはDB名 `DQW-Memo`、version `2`。両storeのkeyPathは `key` です�
 各手動ページは描画行数と余白・タイトル領域・文字サイズから容量を計算し、必要なら自動分割します。自動分割後の6ページ超過は許可します。文字幅は既存の保守的な1文字1em折返しを使用します。タイトルは各ページへ表示します。
 表示時間はメモごとに保存され、未設定の旧メモは3秒。APIはtitle/content/pageSecondsを受け、pageCount/pageSeconds/総durationを返します。生成するのは1周分だけです。PiPの一時停止は現在フレームを止め、再開でページ送りを再開します（v0.9.0-devでiPhone Safari / Chrome実機確認済み。確認範囲はdocs/devlog/2026-09-09-multipage-pip.mdを参照）。
 ffmpegフィルターはjob内のpages.filterへ保存し、`-/filter:v`で読み込みます。このオプションに対応するビルドが必要です（今回ffmpeg 9で検証）。新しい固定LAN URLやPC固有パスは追加していません。クラウド移行は未実装です。
+
+## Google Drive保存と固定LAN運用（2026-10-17追加）
+
+「Google Driveへ保存」は、現在編集中のタイトル・本文・表示秒数を先にローカルメモへ保存します。保存失敗時は動画取得・Drive操作へ進みません。画面はEditorのままです。保存時点の内容を固定してMP4を取得し、途中で編集された値を完了時に上書きしません。既存メモのその他の保存値もupdateで保持します。
+
+共通の `app/js/core/memo_video.js` がキャッシュ検索→必要なrender→bytes保存／読戻し→完成Blobを返します。PiPは完成Blobを既存の準備処理へ渡し、従来の別タップで開始します。Drive保存はBlobをFormDataでサーバーへ送るだけで、video要素・PiP queue・PiP終了待ち・Object URLを操作しません。bytes HITではrenderしません。キャッシュ保存・読戻し失敗時も、取得済みBlobがあれば利用します。PiP用の旧Blob診断・再試行・準備失敗fallbackは維持しています。
+
+Drive保存の状態表示はPiPと独立しています。連打はボタン無効化で防止します。Driveが失敗してもPiPの準備状態・再生状態は変更しません。動画を生成・取得済みの場合は、後から既存PiPボタンで利用できます。
+
+### LANとrepo外設定
+
+既定の待受は引き続き `0.0.0.0:8782` です。起動時にlocalhostと検出できたLAN IPv4のURLを表示します。複数候補があれば外向きルートのアドレスを先頭にし、他の候補も表示します。検出失敗やexpected IPv4不一致は警告のみで起動を継続します。
+
+固定対象は現在の `192.168.68.54`、使用NICはASIX USB Ethernet（MAC `9C-69-D3-80-BF-96`）として確認しました。これは2026-10-17の確認値で、DHCP予約前には再確認してください。ルーターのDHCP予約は今回変更していません。Windows側の固定IP・ファイアウォール設定も変更していません。
+
+設定ファイルは `%LOCALAPPDATA%\DQW-Memo\server.json` です。以下は配置例で、今回この実設定ファイルは作成していません。
+
+```json
+{
+  "expected_ipv4": "192.168.68.54",
+  "allowed_origins": [
+    "http://localhost:8782",
+    "http://127.0.0.1:8782",
+    "http://192.168.68.54:8782"
+  ],
+  "max_upload_bytes": 67108864
+}
+```
+
+`allowed_origins`は実際にブラウザで開くURLのoriginを完全一致で指定します。末尾の `/` は付けません。ワイルドカード・null・欠落Originは許可しません。未設定ならDrive APIだけ拒否し、既存render/PiPは通常利用できます。設定変更後はサーバーを再起動します。`DQW_MEMO_CONFIG`環境変数で別のrepo外設定ファイルも指定できます。任意の `google_dir` を指定する場合もrepo外だけを許可します。
+
+Drive関連APIに既存のCORS全許可を適用しません。許可Originだけを応答し、拒否時はCORS許可ヘッダーを返しません。リクエストのHostから許可Originを自動決定しません。OAuth callbackは専用loopback受信処理でstateとPKCEを検証します。
+
+将来の外部Originを追加できる構造ですが、GitHub PagesからHTTPのLANサーバーへそのまま接続できるという意味ではありません。HTTPS・ブラウザのローカルネットワーク制約・API接続先・認証付き外部公開は別途設計します。現在のサーバーは引き続きLAN用です。
+
+### Google側で必要な準備（ユーザー確認後に実施）
+
+1. Google Cloudで使用するプロジェクトを作成／選択し、**Google Drive API**を有効にします。
+2. Google Auth PlatformのBranding／Audience／Data Access（OAuth consent screen相当）を設定します。個人GoogleアカウントならExternal、開発中は本人をテストユーザーに登録します。
+3. OAuth clientを **Desktop app** として作成し、JSONをダウンロードします。Web application用クライアントは使いません。
+4. JSONを `%LOCALAPPDATA%\DQW-Memo\google\client_secret.json` へ配置します。repoやブラウザの保存領域へ置きません。
+5. Python 3.12以上の実行環境に `server/requirements.txt` の依存を導入します。例えばrepo外のvenvを使用します（以下は手順であり今回未実施）。
+
+```powershell
+# pythonが3.12以上であることを先に確認
+python --version
+python -m venv "$env:LOCALAPPDATA\DQW-Memo\venv"
+& "$env:LOCALAPPDATA\DQW-Memo\venv\Scripts\python.exe" -m pip install -r server/requirements.txt
+& "$env:LOCALAPPDATA\DQW-Memo\venv\Scripts\python.exe" server/render_server.py --host 0.0.0.0 --port 8782
+```
+
+6. 上記server.jsonでアクセス元Originを許可してから、「Google Driveへ保存」を押します。初回のみサーバーPCの既定ブラウザが開くため、そのPCでGoogleログインと許可を行います。iPhoneから保存を始めても、初回認証はPC側です。認証待ちは180秒で終了し、やり直せます。
+
+OAuthはAuthorization Code＋PKCE（S256）＋state検証、scopeは **`https://www.googleapis.com/auth/drive.file`のみ**です。redirect URIはDesktop app用の `http://127.0.0.1:<一時空きポート>/` です。8782やLAN IPへ固定せず、DesktopクライアントにはWebアプリ用のredirect URI登録やJavaScript Origin登録を行いません。一時ポートはOAuth専用で、アプリの通常ポートは8782のままです。
+
+初回のoffline認証でrefresh tokenを取得し、以降は期限切れaccess tokenを更新して保存します。ExternalかつTesting状態ではDrive権限付きrefresh tokenは原則7日で失効するため、継続利用前に公開ステータスを確認してください。本番状態でもユーザーの許可取消等により再認証が必要になる場合があります。設定や認証はユーザー確認後に実施します。
+
+2026-10-17にGoogle公式の現行仕様を再確認しました：
+- [Desktop app・loopback・PKCE・state](https://developers.google.com/identity/protocols/oauth2/native-app)
+- [Drive scopeの範囲](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
+- [refresh tokenと失効条件](https://developers.google.com/identity/protocols/oauth2)
+
+### サーバー保存とDrive更新
+
+```text
+%LOCALAPPDATA%\DQW-Memo\
+  server.json
+  google\
+    client_secret.json
+    token.json
+    drive.json
+```
+
+`token.json`はtoken／refresh token、`drive.json`はfolder IDとmemo ID→file ID対応です。初回認証・保存時に必要なファイルを作成します。repo内の保存先は拒否し、設定書込は一時ファイルから置換します。ファイルはJSONの平文なので、Windowsのユーザープロファイルのアクセス権で保護される場所を使用してください。今回ユーザーの実token・設定ファイルは作成していません。
+
+最初の保存でアプリ自身がマイドライブ直下へ「DQW-Memo」を作成します。同名の手動作成フォルダは検索も流用もしません。以降は保存したfolder IDを使います。フォルダが削除済みなら再作成します。
+
+同一memo IDは同一file IDの動画とファイル名を更新します。動画が削除済み／ゴミ箱内／更新時404なら新規作成して対応を更新します。403・5xx・通信失敗は新規作成へ切り替えずエラーを表示します。サーバー内のロックで同時保存・token更新・対応情報の書込を直列化します。同じgoogleディレクトリを複数サーバープロセスから同時利用する構成は対象外です。
+
+メモ自体は引き続きブラウザ・OriginごとのlocalStorageです。PCとiPhone間のメモ同期や、LAN URL変更時のブラウザ保存データ移行は今回追加していません。
+
+### Drive APIと制限
+
+- `POST /api/drive/status`：接続・認証進行状態のみ。tokenやfile ID対応表は返しません。
+- `POST /api/drive/auth/start`：PCブラウザの認証をバックグラウンド開始。未設定なら準備手順を案内します。
+- `POST /api/drive/upload`：FormDataの`memoId`・`title`・`video`。既存のrender APIとは別です。
+
+全APIで許可Originが必須です。uploadは既定64MiB（multipart全体）、受信タイムアウト120秒、Google HTTPは60秒、フロントの各API要求は180秒です。MP4のMIME／ヘッダー、UTF-8、必須項目・重複項目・サイズを検証します。日本語ファイル名、禁止文字・Windows予約名、長さ制限、空タイトルの日時名に対応します。動画は既存の1周分MP4と同一bytesで、Drive用の再エンコードはしません。
+
+### 実装時点の検証範囲（実接続前）
+
+ローカル自動テストはPython 3.12.14、Chrome 155、ffmpeg 9で実行しました。GoogleライブラリはGit管理外の`scripts/google-test-deps/`へテスト用に導入し、テスト時だけPYTHONPATHを設定しました。実Google通信・ログイン・Cloud設定変更は行っていません。
+
+- `tests/google_drive.py`：19件。フォルダ作成、更新・改名・削除復旧、エラー時の重複防止、同時保存、ファイル名、設定、token更新、PKCE/state、公式Drive clientの構築。
+- `tests/drive_api.py`：8件。実loopback HTTPでOrigin、preflight、multipart bytes、サイズ、不正入力、未設定エラー、既定bind/port、IP不一致時の起動継続を検証。PC自身からlocalhost・現在LAN IPv4へのHTTPも一時ポートで確認。
+- `tests/drive-client.mjs`：認証開始／待機／成功／拒否／再認証案内。fetchモック使用。
+- `tests/drive-ui.cjs`：実Chrome・render・IndexedDBを使用。Drive側のみモック。ローカル保存先行、MISS/HIT、送信bytes一致、Drive時のprepare／Object URL操作0、実PiP維持、失敗、連打、編集中変更、Google未設定、保存失敗、幅320/390/1280を検証。
+- 既存Python20件とブラウザ8本の回帰を実行。詳細は開発記録を参照。
+
+**未検証：実Googleへの初回認証・サーバー再起動後の実token更新・実Driveでの保存／更新。** これらはGoogle側準備とユーザー確認後に実施します。今回の変更後のiPhone Safari／Chrome実機PiPも未検証です。外部プレイヤーのPiP／ループは完成条件に含めず、後日iPhoneで確認します。
+
+[実装・ローカル検証記録](docs/devlog/2026-10-17-google-drive-lan.md)
+
+### 実Google Drive接続確認の追記（2026-10-17）
+
+上記の「実接続前」の未実施事項は履歴です。その後、本人の承認・Googleログイン／同意を経て、実Drive接続まで検証しました。
+
+- Desktop client JSON・token・refresh token・server.json・folder/file ID対応はrepo外へ配置済み。
+- 実UIでMP4保存、同じfile IDでの再保存、本文／秒数更新、タイトル変更時の改名に成功。
+- アプリ作成フォルダは本人所有・非共有。各段階で通常フォルダ内の動画は1本。
+- 接続確認動画をゴミ箱へ移動して再保存し、新file IDへの更新と再作成に成功。旧動画はゴミ箱に残す。
+- 各MP4を実Driveから取得し、生成元とのbytes一致を確認。最終動画はH.264/640×360/4秒。
+- 実refresh tokenによる更新と、サーバー再起動後の再ログイン不要な実保存に成功。
+- bytes HITでrender要求が増えず、Drive保存前後のvideo Blob URLと再生状態を維持。
+
+実接続操作でのPiP開始成功ログは確認しましたが、後続観測時にはPiPが解除されていたため、保存中ずっとPiPウィンドウが維持されたとは断定していません。変更後のiPhone実機PiPと外部プレイヤー動作は未検証です。DriveのWebプレビューは確認時にGoogle側で処理中でしたが、保存済みMP4の取得・内容検証は成功しています。
+
+OAuth公開ステータスは本人承認後にExternal / In productionへ変更済みです（2026-10-18追記）。同じDesktop client・drive.fileで本番移行後に再認証し、新refresh tokenのrepo外保存、実token更新、サーバー再起動後の再ログイン不要な実Drive保存を確認しました。同一file IDのversion増加とMP4内容の一致も確認済みです。verification申請・課金設定変更は行っていません。7日間の実時間経過テストは未実施で、権限取り消し等による通常のtoken失効は引き続きあり得ます。現在のサーバーは0.0.0.0:8782で起動中ですが、PC再起動後の自動起動設定は追加していません。
+
+[実接続の操作・検証記録](docs/devlog/2026-10-17-google-drive-connection.md)

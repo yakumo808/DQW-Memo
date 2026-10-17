@@ -6,3 +6,13 @@ floating-verify.json
 floating-integration.json
 *.log
 .DS_Store
+
+# Python runtime artifacts
+__pycache__/
+*.py[cod]
+
+# Runtime credentials and local configuration belong outside this repository
+client_secret*.json
+token.json
+server.json
+drive.json

@@ -16,6 +16,8 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+from email.parser import BytesParser
+from email.policy import default as email_policy
 import os
 import re
 import shutil
@@ -33,6 +35,13 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+
+# Also support importlib-based existing tests without changing their sys.path.
+_SERVER_DIR = str(Path(__file__).resolve().parent)
+if _SERVER_DIR not in sys.path:
+    sys.path.insert(0, _SERVER_DIR)
+from server_config import load_config, startup_urls
+from google_drive import GoogleDrive, DriveError
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LOCALAPPDATA = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
@@ -324,17 +333,31 @@ class RenderHandler(SimpleHTTPRequestHandler):
         sys.stderr.write("%s - - [%s] %s\n" % (self.client_address[0], self.log_date_time_string(), format % args))
 
     def end_headers(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        if urlsplit(self.path).path.startswith('/api/drive/'):
+            origin = self.headers.get('Origin')
+            if origin and origin in getattr(self.server, 'app_config', {}).get('allowed_origins', ()):
+                self.send_header('Access-Control-Allow-Origin', origin)
+                self.send_header('Vary', 'Origin')
+                self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+                self.send_header('Access-Control-Allow-Methods', 'POST, OPTIONS')
+            self.send_header('Cache-Control', 'no-store')
+        else:
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         super().end_headers()
 
     def do_OPTIONS(self) -> None:
+        if urlsplit(self.path).path.startswith('/api/drive/') and not self._drive_origin():
+            return
         self.send_response(HTTPStatus.NO_CONTENT)
         self.end_headers()
 
     def do_POST(self) -> None:
         parsed = urlsplit(self.path)
+        if parsed.path.startswith('/api/drive/'):
+            self._drive_post(parsed.path)
+            return
         if parsed.path != "/api/render":
             self.send_error(HTTPStatus.NOT_FOUND, "Not found")
             return
@@ -413,8 +436,81 @@ class RenderHandler(SimpleHTTPRequestHandler):
 
         self._send_json(HTTPStatus.OK, {"ok": True, **result})
 
+    def _drive_origin(self) -> bool:
+        origin = self.headers.get('Origin')
+        allowed = getattr(self.server, 'app_config', {}).get('allowed_origins', ())
+        if not origin or origin == 'null' or origin not in allowed:
+            self._send_json(HTTPStatus.FORBIDDEN, {'ok': False, 'errorCode': 'ORIGIN_FORBIDDEN',
+                'message': 'Drive APIの許可Originをserver.jsonで設定してください'})
+            return False
+        return True
+
+    def _drive_post(self, path: str) -> None:
+        if not self._drive_origin():
+            return
+        drive = self.server.google_drive
+        try:
+            if path == '/api/drive/status':
+                self._send_json(HTTPStatus.OK, {'ok': True, **drive.status()})
+            elif path == '/api/drive/auth/start':
+                drive.start_auth()
+                self._send_json(HTTPStatus.ACCEPTED, {'ok': True})
+            elif path == '/api/drive/upload':
+                memo_id, title, video = self._read_drive_upload()
+                self._send_json(HTTPStatus.OK, drive.upload(memo_id, title, video))
+            else:
+                self._send_json(HTTPStatus.NOT_FOUND, {'ok': False, 'errorCode': 'NOT_FOUND', 'message': 'Not found'})
+        except DriveError as exc:
+            self._send_json(exc.status, {'ok': False, 'errorCode': exc.code, 'message': str(exc)})
+        except (OSError, ValueError):
+            self._send_json(HTTPStatus.BAD_REQUEST, {'ok': False, 'errorCode': 'INVALID_REQUEST', 'message': 'Drive要求を処理できませんでした'})
+
+    def _read_drive_upload(self):
+        limit = self.server.app_config['max_upload_bytes']
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+        except ValueError:
+            length = 0
+        if length <= 0 or self.headers.get('Transfer-Encoding'):
+            raise DriveError('INVALID_LENGTH', 'Content-Lengthが必要です')
+        if length > limit:
+            raise DriveError('PAYLOAD_TOO_LARGE', '動画の送信サイズ上限を超えています', 413)
+        content_type = self.headers.get('Content-Type', '')
+        if not content_type.lower().startswith('multipart/form-data;') or '\r' in content_type or '\n' in content_type:
+            raise DriveError('INVALID_CONTENT_TYPE', 'multipart/form-dataが必要です')
+        self.connection.settimeout(120)
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            raise DriveError('INCOMPLETE_UPLOAD', '動画の受信が完了しませんでした')
+        message = BytesParser(policy=email_policy).parsebytes(
+            ('Content-Type: ' + content_type + '\r\nMIME-Version: 1.0\r\n\r\n').encode('ascii') + raw)
+        if not message.is_multipart() or message.defects:
+            raise DriveError('INVALID_MULTIPART', '不正なmultipartデータです')
+        parts = {}
+        for part in message.iter_parts():
+            name = part.get_param('name', header='content-disposition')
+            if name not in ('memoId', 'title', 'video') or name in parts or part.is_multipart() or part.defects:
+                raise DriveError('INVALID_FIELDS', '不正な送信項目です')
+            parts[name] = part
+        if set(parts) != {'memoId', 'title', 'video'}:
+            raise DriveError('INVALID_FIELDS', 'memoId・title・videoが必要です')
+        try:
+            memo_id = parts['memoId'].get_payload(decode=True).decode('utf-8')
+            title = parts['title'].get_payload(decode=True).decode('utf-8')
+        except UnicodeError:
+            raise DriveError('INVALID_FIELDS', 'UTF-8で送信してください')
+        if not memo_id or len(memo_id) > 200 or len(title) > 10000:
+            raise DriveError('INVALID_FIELDS', 'memoIdまたはtitleが不正です')
+        video = parts['video'].get_payload(decode=True)
+        if parts['video'].get_content_type() != VIDEO_MIME or len(video) < 12 or video[4:8] != b'ftyp':
+            raise DriveError('INVALID_VIDEO', 'MP4ファイルが必要です')
+        return memo_id, title, video
+
     def do_GET(self) -> None:
         parsed = urlsplit(self.path)
+        if parsed.path.startswith('/api/drive/'):
+            self._send_json(HTTPStatus.METHOD_NOT_ALLOWED, {'ok': False, 'errorCode': 'METHOD_NOT_ALLOWED', 'message': 'POST required'})
+            return
         if parsed.path.startswith("/videos/") and parsed.path.endswith(".mp4"):
             self._serve_job_mp4(parsed.path)
             return
@@ -456,11 +552,18 @@ def main() -> int:
     parser.add_argument("--root", default=str(REPO_ROOT), help="static file root (defaults to repo root)")
     args = parser.parse_args()
 
+    config = load_config()
     ensure_dirs()
     cleanup_jobs()
     handler = partial(RenderHandler, directory=args.root)
     server = ThreadingHTTPServer((args.host, args.port), handler)
-    print(f"DQW render server listening on http://{args.host}:{args.port}/")
+    server.app_config = config
+    server.google_drive = GoogleDrive(config['google_dir'])
+    for line in startup_urls(server.server_port, config.get('expected_ipv4')):
+        print(line)
+    print(f"Bind: {args.host}:{server.server_port}")
+    if not config['allowed_origins']:
+        print('Drive API disabled until allowed_origins is configured in server.json')
     print(f"repo root: {args.root}")
     print(f"jobs dir:  {JOBS_DIR}")
     print(f"ffmpeg:    {FFMPEG}")

@@ -24,6 +24,9 @@ export function EditorUI(container, memo, callbacks) {
         <label for="page-seconds">1ページの表示時間</label>
         <select id="page-seconds" class="btn"><option value="2">2秒</option><option value="3" selected>3秒</option><option value="4">4秒</option><option value="5">5秒</option></select>
         <button id="btn-pip" class="btn btn-primary" aria-describedby="status">動画を準備</button>
+        <button id="btn-drive" class="btn btn-success" type="button">Google Driveへ保存</button>
+        <div id="drive-status" role="status" aria-live="polite"></div>
+        <a id="drive-open" target="_blank" rel="noopener noreferrer" hidden>Google Driveで開く</a>
         <div class="controls editor-secondary">
           <button id="btn-save" class="btn btn-success">保存</button>
           <button id="btn-back" class="btn btn-ghost">一覧へ戻る</button>
@@ -67,20 +70,41 @@ export function EditorUI(container, memo, callbacks) {
   titleInput.addEventListener('input', emitChange);
   contentInput.addEventListener('input', emitChange);
 
+  function saveCurrentMemo() {
+    const values = { title: titleInput.value, content: contentInput.value,
+      pageSeconds: Number(seconds.value) };
+    const saved = localMemoId ? MemoRepository.update(localMemoId, values) : MemoRepository.save(values);
+    if (!saved) throw new Error('ローカルメモを保存できませんでした');
+    localMemoId = saved.id;
+    return saved;
+  }
   btnSave.addEventListener('click', () => {
-    const title = titleInput.value;
-    const content = contentInput.value;
-    let saved = null;
-
-    if (localMemoId) {
-      saved = MemoRepository.update(localMemoId, { title, content, pageSeconds: Number(seconds.value) });
-    } else {
-      saved = MemoRepository.save({ title, content, pageSeconds: Number(seconds.value) });
-      localMemoId = saved.id;
-    }
-
-    if (callbacks.onSaved) {
-      callbacks.onSaved(saved || (localMemoId ? MemoRepository.getById(localMemoId) : null));
+    const saved = saveCurrentMemo();
+    callbacks.onSaved?.(saved);
+  });
+  const btnDrive = container.querySelector('#btn-drive');
+  const driveStatus = container.querySelector('#drive-status');
+  const driveOpen = container.querySelector('#drive-open');
+  btnDrive.addEventListener('click', async () => {
+    if (btnDrive.disabled) return;
+    btnDrive.disabled = true;
+    btnDrive.textContent = 'Google Driveへ保存中...';
+    driveOpen.hidden = true;
+    const setStatus = text => { driveStatus.textContent = text; };
+    try {
+      const saved = saveCurrentMemo();
+      setStatus('メモを保存しました。動画を取得中...');
+      const result = await callbacks.onDrive(saved, setStatus);
+      setStatus(`Google Driveへ保存しました\n${result.name}`);
+      if (typeof result.webViewLink === 'string' && result.webViewLink.startsWith('https://drive.google.com/')) {
+        driveOpen.href = result.webViewLink;
+        driveOpen.hidden = false;
+      }
+    } catch (error) {
+      setStatus(`Google Driveへの保存に失敗しました。${error.message}`);
+    } finally {
+      btnDrive.disabled = false;
+      btnDrive.textContent = 'Google Driveへ保存';
     }
   });
 

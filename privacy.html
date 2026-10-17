@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="DQW-MemoのGoogle OAuth認証、Google DriveへのMP4保存、データの取り扱いに関するプライバシーポリシーです。">
+  <title>DQW-Memo プライバシーポリシー</title>
+  <style>
+    :root { color-scheme: dark; background: #121214; color: #f3f4f6; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px 16px 48px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans JP", sans-serif; line-height: 1.85; }
+    main { max-width: 780px; margin: 0 auto; }
+    header { margin-bottom: 28px; }
+    h1 { color: #60a5fa; font-size: clamp(1.5rem, 5vw, 2rem); line-height: 1.5; margin: 16px 0 8px; }
+    h2 { font-size: 1.15rem; line-height: 1.6; margin: 0 0 12px; }
+    section { margin: 0 0 16px; padding: 20px; background: #1e1e24; border: 1px solid #374151; border-radius: 12px; }
+    p { margin: 0 0 12px; }
+    p:last-child { margin-bottom: 0; }
+    a { color: #93c5fd; text-underline-offset: .2em; overflow-wrap: anywhere; }
+    a:hover { color: #bfdbfe; }
+    a:focus-visible { outline: 2px solid #93c5fd; outline-offset: 4px; }
+    code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+    .updated { color: #9ca3af; font-size: .95rem; }
+    footer { margin-top: 28px; }
+    @media (max-width: 480px) { section { padding: 16px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <a href="./">DQW-Memo ホームへ</a>
+      <h1>DQW-Memo プライバシーポリシー</h1>
+      <p class="updated">最終更新日：<time datetime="2026-10-17">2026年10月17日</time></p>
+    </header>
+
+    <section aria-labelledby="intro">
+      <h2 id="intro">1. はじめに</h2>
+      <p>DQW-Memoは、ドラゴンクエストウォーク等の攻略メモをPiP表示用MP4として生成・管理するための個人向けWebアプリケーションです。</p>
+      <p>Google Driveへの動画保存機能のために、Google Drive APIおよびGoogle OAuth 2.0を利用します。DQW-MemoはGoogleが提供・承認・推奨する公式アプリではありません。</p>
+    </section>
+
+    <section aria-labelledby="purpose">
+      <h2 id="purpose">2. Googleユーザーデータの利用目的</h2>
+      <p>DQW-Memoは、ユーザーが明示的に「Google Driveへ保存」を実行した場合に、DQW-Memoで生成したMP4動画をユーザー本人のGoogle Driveへ保存・更新するためにGoogle Drive APIを利用します。</p>
+      <p>使用する権限は<code>drive.file</code>スコープです。このスコープは、アプリが作成したファイル、またはユーザーがそのアプリで利用することを明示的に許可したファイルを扱うための権限です。</p>
+      <p>現在のDQW-Memoでは、アプリ自身が作成したDQW-MemoフォルダとMP4ファイルを、そのIDに基づいて管理します。既存の任意のファイルを選択する機能はありません。Google Drive全体のファイルを読み取る権限は要求しません。</p>
+    </section>
+
+    <section aria-labelledby="storage">
+      <h2 id="storage">3. 取得・保存する情報</h2>
+      <p>Google OAuth認証により、Google Drive APIを利用するための認証情報を取得します。</p>
+      <p>OAuth token、refresh token、Google Driveのfolder ID、DQW-Memoのmemo IDとGoogle Drive file IDの対応情報は、DQW-Memoサーバーを実行しているユーザーPC上の、repository外のローカル領域に保存します。</p>
+      <p>これらの認証情報・対応情報をGitHub repository、GitHub Pages、ブラウザで配信するHTML／JavaScript、第三者サービスの保存領域には保存しません。refresh tokenはサーバー側のみで保持し、ブラウザのLocalStorageやIndexedDBには保存しません。Googleとの認証・token更新・API呼び出しに必要な認証情報は、その処理のためにGoogleへ送信されます。</p>
+    </section>
+
+    <section aria-labelledby="videos">
+      <h2 id="videos">4. Google Driveへ保存されるデータ</h2>
+      <p>Google Driveへ保存するデータは、ユーザーがDQW-Memoで作成した攻略メモを元に生成されたMP4動画です。保存先は、ユーザー本人のGoogle Drive内にアプリが作成するDQW-Memoフォルダです。</p>
+      <p>同一メモを再保存した場合は、対応する既存のMP4ファイルを更新し、タイトルの変更をファイル名へ反映します。保存済みファイルが削除されるなどして利用できない場合は、新規ファイルを作成します。</p>
+    </section>
+
+    <section aria-labelledby="usage">
+      <h2 id="usage">5. データの共有・販売・広告利用</h2>
+      <p>GoogleユーザーデータやGoogle Drive上のデータを第三者へ販売しません。また、広告配信、広告ターゲティング、ユーザープロファイリング、AIモデルの学習目的には使用しません。</p>
+      <p>Googleユーザーデータを、DQW-MemoのGoogle Drive保存機能を提供する以外の目的では使用しません。</p>
+    </section>
+
+    <section aria-labelledby="transfer">
+      <h2 id="transfer">6. 外部送信</h2>
+      <p>Google Drive保存を実行した場合、生成されたMP4動画と、タイトルに基づくファイル名・保存先や更新先のIDなど保存に必要な情報が、ローカルサーバーを経由してGoogle Drive APIへ送信されます。</p>
+      <p>Google OAuth認証やtoken更新の際には、必要な情報をGoogleの認証サービスとやり取りします。Google Drive保存機能に必要な範囲を超えて、Googleユーザーデータを外部へ送信しません。</p>
+    </section>
+
+    <section aria-labelledby="retention">
+      <h2 id="retention">7. データ保持</h2>
+      <p>Google OAuth認証情報およびGoogle Driveファイルとの対応情報は、ユーザーPC上に保存されます。DQW-Memo側のローカル認証情報は、ユーザーが削除することで除去できます。</p>
+      <p>Google Drive上のMP4動画は、ユーザーが削除するまでGoogle Driveに保持されます。ローカル認証情報の削除やOAuth権限の取り消しだけでは、保存済みの動画は削除されません。</p>
+    </section>
+
+    <section aria-labelledby="revoke">
+      <h2 id="revoke">8. アクセス権の取り消し</h2>
+      <p>ユーザーは、<a href="https://myaccount.google.com/connections">Googleアカウントのサードパーティとの接続設定</a>から、DQW-Memoに付与したアクセス権をいつでも取り消すことができます。</p>
+      <p>アクセス権を取り消すと、再度認証・許可するまでDQW-MemoからGoogle Driveへの保存・更新は利用できなくなります。</p>
+    </section>
+
+    <section aria-labelledby="security">
+      <h2 id="security">9. セキュリティ</h2>
+      <p>OAuth token等の認証情報をGitHub repositoryへ保存せず、DQW-Memoサーバーを実行するPC上のrepository外のローカル領域に保存する設計です。</p>
+      <p>ユーザー自身のPC、Googleアカウント、ネットワーク環境については、ユーザー自身による適切な管理が必要です。</p>
+    </section>
+
+    <section aria-labelledby="audience">
+      <h2 id="audience">10. 利用対象</h2>
+      <p>DQW-Memoは、主に開発者本人および少人数での個人利用を想定しています。</p>
+    </section>
+
+    <section aria-labelledby="google-policy">
+      <h2 id="google-policy">11. Google API Services User Data Policy</h2>
+      <p>DQW-MemoによるGoogle APIから取得した情報の利用は、<a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>に従います。Google APIから取得したデータを、本ポリシーに記載した目的以外で利用しません。</p>
+    </section>
+
+    <section aria-labelledby="changes">
+      <h2 id="changes">12. 変更</h2>
+      <p>本プライバシーポリシーは、機能追加や仕様変更に応じて更新される場合があります。変更後の内容は、このページに掲載します。</p>
+    </section>
+
+    <section aria-labelledby="contact">
+      <h2 id="contact">13. お問い合わせ</h2>
+      <p>DQW-Memoに関するお問い合わせは、<a href="https://github.com/yakumo808/DQW-Memo/issues">GitHub repositoryのIssues</a>、または<a href="https://github.com/yakumo808">開発者のGitHub profile</a>経由でお願いします。公開の場に認証情報や個人情報を投稿しないでください。</p>
+      <p>GitHub repository：<a href="https://github.com/yakumo808/DQW-Memo">yakumo808/DQW-Memo</a></p>
+    </section>
+
+    <footer><a href="./">DQW-Memo ホームへ戻る</a></footer>
+  </main>
+</body>
+</html>

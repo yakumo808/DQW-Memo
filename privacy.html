@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="DQW-MemoのGoogle OAuth認証、Google DriveへのMP4保存、データの取り扱いに関するプライバシーポリシーです。">
+  <meta name="description" content="DQW-MemoのGoogle OAuth認証、Google DriveへのMP4保存とメモの同期、データの取り扱いに関するプライバシーポリシーです。">
   <title>DQW-Memo プライバシーポリシー</title>
   <style>
     :root { color-scheme: dark; background: #121214; color: #f3f4f6; }
@@ -30,57 +30,67 @@
     <header>
       <a href="./">DQW-Memo ホームへ</a>
       <h1>DQW-Memo プライバシーポリシー</h1>
-      <p class="updated">最終更新日：<time datetime="2026-10-17">2026年10月17日</time></p>
+      <p class="updated">最終更新日：<time datetime="2026-12-27">2026年12月27日</time></p>
     </header>
 
     <section aria-labelledby="intro">
       <h2 id="intro">1. はじめに</h2>
       <p>DQW-Memoは、ドラゴンクエストウォーク等の攻略メモをPiP表示用MP4として生成・管理するための個人向けWebアプリケーションです。</p>
-      <p>Google Driveへの動画保存機能のために、Google Drive APIおよびGoogle OAuth 2.0を利用します。DQW-MemoはGoogleが提供・承認・推奨する公式アプリではありません。</p>
+      <p>Google Driveへの動画保存機能とメモの同期機能のために、Google Drive APIおよびGoogle OAuth 2.0を利用します。DQW-MemoはGoogleが提供・承認・推奨する公式アプリではありません。</p>
     </section>
 
     <section aria-labelledby="purpose">
       <h2 id="purpose">2. Googleユーザーデータの利用目的</h2>
       <p>DQW-Memoは、ユーザーが明示的に「Google Driveへ保存」を実行した場合に、DQW-Memoで生成したMP4動画をユーザー本人のGoogle Driveへ保存・更新するためにGoogle Drive APIを利用します。</p>
+      <p>また、メモを端末間で同期するために、メモと削除記録をユーザー本人のGoogle Driveへ保存し、読み戻します。最初のアップロードは、ユーザーが明示的に「今すぐ同期」を実行した場合にだけ行います。Google Driveに同期用ファイルが作成された後は、アプリを開いたとき、およびメモを保存・削除したときに自動で同期します。</p>
       <p>使用する権限は<code>drive.file</code>スコープです。このスコープは、アプリが作成したファイル、またはユーザーがそのアプリで利用することを明示的に許可したファイルを扱うための権限です。</p>
-      <p>現在のDQW-Memoでは、アプリ自身が作成したDQW-MemoフォルダとMP4ファイルを、そのIDに基づいて管理します。既存の任意のファイルを選択する機能はありません。Google Drive全体のファイルを読み取る権限は要求しません。</p>
+      <p>現在のDQW-Memoでは、アプリ自身が作成したDQW-Memoフォルダ、MP4ファイル、メモの同期用ファイル（<code>memos.json</code>）だけを扱い、そのIDに基づいて管理します。同期用ファイルのIDが分からない場合は、ファイル名とアプリが付けた識別情報で検索します。既存の任意のファイルを選択する機能はありません。Google Drive全体のファイルを読み取る権限は要求しません。</p>
     </section>
 
     <section aria-labelledby="storage">
       <h2 id="storage">3. 取得・保存する情報</h2>
       <p>Google OAuth認証により、Google Drive APIを利用するための認証情報を取得します。</p>
-      <p>OAuth token、refresh token、Google Driveのfolder ID、DQW-Memoのmemo IDとGoogle Drive file IDの対応情報は、DQW-Memoサーバーを実行しているユーザーPC上の、repository外のローカル領域に保存します。</p>
+      <p>OAuth token、refresh token、Google Driveのfolder ID、DQW-Memoのmemo IDとGoogle Drive file IDの対応情報、同期用ファイルのfile IDは、DQW-Memoサーバーを実行しているユーザーPC上の、repository外のローカル領域に保存します。</p>
       <p>これらの認証情報・対応情報をGitHub repository、GitHub Pages、ブラウザで配信するHTML／JavaScript、第三者サービスの保存領域には保存しません。refresh tokenはサーバー側のみで保持し、ブラウザのLocalStorageやIndexedDBには保存しません。Googleとの認証・token更新・API呼び出しに必要な認証情報は、その処理のためにGoogleへ送信されます。</p>
+      <p>メモと削除記録は、利用しているブラウザのLocalStorageに保存します。Google Driveから読み戻したメモと削除記録も、同じDQW-Memoサーバーを利用する各端末のブラウザのLocalStorageに保存します。</p>
     </section>
 
     <section aria-labelledby="videos">
       <h2 id="videos">4. Google Driveへ保存されるデータ</h2>
-      <p>Google Driveへ保存するデータは、ユーザーがDQW-Memoで作成した攻略メモを元に生成されたMP4動画です。保存先は、ユーザー本人のGoogle Drive内にアプリが作成するDQW-Memoフォルダです。</p>
-      <p>同一メモを再保存した場合は、対応する既存のMP4ファイルを更新し、タイトルの変更をファイル名へ反映します。保存済みファイルが削除されるなどして利用できない場合は、新規ファイルを作成します。</p>
+      <p>Google Driveへ保存するデータは、次の2種類です。</p>
+      <ul>
+        <li>MP4動画：ユーザーがDQW-Memoで作成した攻略メモを元に生成した動画。「Google Driveへ保存」を実行した場合にだけ保存します。</li>
+        <li>メモの同期用ファイル（<code>memos.json</code>）：全メモのID・タイトル・本文・表示秒数・更新日時と、削除記録（削除したメモのIDと削除日時）。初回は「今すぐ同期」の実行時、以降は自動で保存します。</li>
+      </ul>
+      <p>保存先は、ユーザー本人のGoogle Drive内にアプリが作成するDQW-Memoフォルダです。</p>
+      <p>同一メモの動画を再保存した場合は、対応する既存のMP4ファイルを更新し、タイトルの変更をファイル名へ反映します。保存済みファイルが削除されるなどして利用できない場合は、新規ファイルを作成します。</p>
     </section>
 
     <section aria-labelledby="usage">
       <h2 id="usage">5. データの共有・販売・広告利用</h2>
       <p>GoogleユーザーデータやGoogle Drive上のデータを第三者へ販売しません。また、広告配信、広告ターゲティング、ユーザープロファイリング、AIモデルの学習目的には使用しません。</p>
-      <p>Googleユーザーデータを、DQW-MemoのGoogle Drive保存機能を提供する以外の目的では使用しません。</p>
+      <p>Googleユーザーデータを、DQW-MemoのGoogle Drive保存・同期機能を提供する以外の目的では使用しません。</p>
     </section>
 
     <section aria-labelledby="transfer">
       <h2 id="transfer">6. 外部送信</h2>
       <p>Google Drive保存を実行した場合、生成されたMP4動画と、タイトルに基づくファイル名・保存先や更新先のIDなど保存に必要な情報が、ローカルサーバーを経由してGoogle Drive APIへ送信されます。</p>
-      <p>Google OAuth認証やtoken更新の際には、必要な情報をGoogleの認証サービスとやり取りします。Google Drive保存機能に必要な範囲を超えて、Googleユーザーデータを外部へ送信しません。</p>
+      <p>メモの同期では、メモのタイトル・本文などを含む同期用ファイルの内容が、ローカルサーバーを経由してGoogle Drive APIへ送信され、同じ経路で読み戻されます。初回の送信はユーザーが「今すぐ同期」を実行した場合に行い、以降は操作ごとの確認なしに自動で行います。</p>
+      <p>Google OAuth認証やtoken更新の際には、必要な情報をGoogleの認証サービスとやり取りします。Google Drive保存・同期機能に必要な範囲を超えて、Googleユーザーデータを外部へ送信しません。</p>
     </section>
 
     <section aria-labelledby="retention">
       <h2 id="retention">7. データ保持</h2>
       <p>Google OAuth認証情報およびGoogle Driveファイルとの対応情報は、ユーザーPC上に保存されます。DQW-Memo側のローカル認証情報は、ユーザーが削除することで除去できます。</p>
-      <p>Google Drive上のMP4動画は、ユーザーが削除するまでGoogle Driveに保持されます。ローカル認証情報の削除やOAuth権限の取り消しだけでは、保存済みの動画は削除されません。</p>
+      <p>Google Drive上のMP4動画と同期用ファイルは、ユーザーが削除するまでGoogle Driveに保持されます。ローカル認証情報の削除やOAuth権限の取り消しだけでは、保存済みの動画と同期用ファイルは削除されません。</p>
+      <p>DQW-Memoでメモを削除すると、次の同期で同期用ファイルからそのメモのタイトル・本文を除き、削除記録を残します。削除記録は、削除から90日を過ぎた後の保存時に除きます。メモを削除しても、保存済みのMP4動画は削除されません。</p>
+      <p>Google Drive上の同期用ファイルを削除すると、次に「今すぐ同期」を実行するまでメモは送信されません。各端末のブラウザに保存されたメモは残ります。</p>
     </section>
 
     <section aria-labelledby="revoke">
       <h2 id="revoke">8. アクセス権の取り消し</h2>
       <p>ユーザーは、<a href="https://myaccount.google.com/connections">Googleアカウントのサードパーティとの接続設定</a>から、DQW-Memoに付与したアクセス権をいつでも取り消すことができます。</p>
-      <p>アクセス権を取り消すと、再度認証・許可するまでDQW-MemoからGoogle Driveへの保存・更新は利用できなくなります。</p>
+      <p>アクセス権を取り消すと、再度認証・許可するまでDQW-MemoからGoogle Driveへの保存・更新とメモの同期は利用できなくなります。各端末のブラウザに保存されたメモは残ります。</p>
     </section>
 
     <section aria-labelledby="security">

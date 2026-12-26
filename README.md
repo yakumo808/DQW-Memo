@@ -29,11 +29,15 @@ DQWを操作しながらメモを参照するためのWebアプリです。Edito
 | `index.html` | アプリの入口。画面切替領域とは別にPiP用video要素を保持 |
 | `app/js/app.js` | 一覧・Editorの遷移、編集中データ、キャッシュ検索、動画生成・準備・PiP開始の統括 |
 | `app/js/ui/list.js` / `editor.js` | メモ一覧と編集UI |
-| `app/js/api.js` | localStorageの `dqw_memo_data` にメモを保存 |
+| `app/js/api.js` | localStorageの `dqw_memo_data` にメモ、`dqw_memo_deleted` に削除記録を保存 |
+| `app/js/core/memo_sync.js` | メモのマージ、自動同期の待機・競合時の再試行、同期状態の通知 |
+| `app/js/core/google_drive_client.js` | Drive認証の開始・待機、MP4とメモの送受信 |
 | `app/js/core/video_render_client.js` | 同一オリジンの `POST /api/render`。要求タイムアウト120秒 |
 | `app/js/core/video_cache.js` | IndexedDBへのMP4 bytes保存・旧Blob読込互換・metadata-only touch・LRU削除 |
 | `app/js/core/video_pip.js` | video準備とPiP開始を分離。WebKit API優先、標準PiP APIにも対応 |
-| `server/render_server.py` | 静的ファイル配信、動画生成、`GET /videos/<jobId>.mp4` |
+| `server/render_server.py` | 静的ファイル配信、動画生成、`GET /videos/<jobId>.mp4`、Drive APIの受付 |
+| `server/google_drive.py` | OAuth認証、DriveへのMP4保存、`memos.json` の読み書き |
+| `server/server_config.py` | repo外の設定読込、LAN IPv4の検出と起動時の表示 |
 
 ### 正式PiP経路
 
@@ -56,7 +60,7 @@ CACHE HIT時はrenderを省略し、IndexedDBのbytesから毎回new Blobを作�
 
 bytes変換・保存・保存後読戻しに失敗しても、取得済みの生成Blobがあれば直接再生へ進みます。metadata更新失敗も再生を止めません。stale判定で旧準備結果を破棄し、PiP中のURLは保護します。別動画の準備は「PiP終了待ち」となり、終了後に切り替わります。
 
-メモ本文の保存先はlocalStorage、動画の保存先はIndexedDBであり、別の保存領域です。旧canvas.captureStream／MediaStreamとfloating関連コードは残っていますが、現在の本体の正式PiP経路には使いません。
+メモ本文の端末内の保存先はlocalStorage、動画の保存先はIndexedDBであり、別の保存領域です。メモはGoogle Driveの `memos.json` とも同期します（[メモのDrive同期](#メモのdrive同期)）。旧canvas.captureStream／MediaStreamとfloating関連コードは残っていますが、現在の本体の正式PiP経路には使いません。
 
 ### 動画準備とPiP開始を分離する理由
 
@@ -66,25 +70,28 @@ bytes変換・保存・保存後読戻しに失敗しても、取得済みの生
 
 - Python 3.12以上：既存のジョブ削除処理でPath.is_junction()を使用します。今回のローカル自動テストはPython 3.12.14で確認しました。
 - ffmpeg：`libx264`、AAC、drawtext、lavfiを利用できるビルド。PATH上の `ffmpeg`、または環境変数 `FFMPEG` で実行ファイルを指定します。
-- 日本語フォント：現実装は `C:/Windows/Fonts/NotoSansJP-VF.ttf` を固定参照します。
+- 日本語フォント：既定は `C:/Windows/Fonts/NotoSansJP-VF.ttf` です。環境変数 `DQW_MEMO_FONT` で別のフォントファイルを指定できます。
 - iPhone Safariと、同一LANに接続されたサーバーPC。
 
 Windows PowerShellでリポジトリルートから起動します。
 
 ```powershell
-cd C:\AI\Projects\DQW-Memo
+cd D:\AI\Projects\DQW-Memo
 python server/render_server.py --host 0.0.0.0 --port 8782
 ```
 
-必要な場合のみ、起動前にffmpegの実際のパスを設定します。
+必要な場合のみ、起動前にffmpegとフォントの実際のパスを設定します。
 
 ```powershell
 $env:FFMPEG = 'C:\実際の配置先\ffmpeg.exe'
+$env:DQW_MEMO_FONT = 'C:\実際の配置先\フォント.ttf'
 ```
+
+使用するフォントのパスは起動ログの `font:` に表示します。ファイルがなければ `WARNING: not found` と表示して起動を続けますが、動画生成は失敗します。
 
 PCでは `http://127.0.0.1:8782/` を開きます。iPhoneは同一LANに接続し、Safariで `http://<PCのLAN IPv4アドレス>:8782/` を開きます。PCのアドレスは `ipconfig` で確認し、Windowsファイアウォール等でLANからTCP 8782への接続が許可されていることを確認してください。`0.0.0.0` は待受指定であり、iPhoneで開く宛先ではありません。
 
-このPythonサーバーがフロントエンドと生成APIを同じオリジンで配信します。`python -m http.server` のみでは `/api/render` は動作しません。現在は認証なし・CORS全許可・リポジトリルート配信のローカル検証構成です。
+このPythonサーバーがフロントエンドと生成APIを同じオリジンで配信します。`python -m http.server` のみでは `/api/render` は動作しません。現在は利用者認証なし・リポジトリルート配信のローカル検証構成です。CORSは静的配信・`/api/render`・`/videos/` が全許可、Drive API（`/api/drive/`）は `server.json` の許可Originのみです。
 
 今回の引き継ぎ確認では指定フォントの存在を確認しましたが、確認用シェルの `Get-Command` ではPython・ffmpeg・ffprobeを解決できませんでした。未インストールとは断定せず、実際に起動するシェルのPATHや配置先を確認してください。上記の起動手順は現コードから記載したもので、引き継ぎ当時は実行していません。
 
@@ -120,7 +127,7 @@ IndexedDBはDB名 `DQW-Memo`、version `2`。両storeのkeyPathは `key` です�
 | 音声 | AAC無音、48kHzステレオ、96kbps |
 | MP4配置 | faststart |
 | 長さ | 自動分割後ページ数 × 選択秒数（2/3/4/5秒、初期3秒）。video側はloop再生 |
-| 文字 | NotoSansJP-VF.ttf、白・影付き。日本語自動折返し、本文28→24→22→20px、本文の収まらない行は追加ページへ分割。タイトルは従来どおり最大2行 |
+| 文字 | NotoSansJP-VF.ttf（`DQW_MEMO_FONT` で変更可）、白・影付き。日本語自動折返し、本文28→24→22→20px、本文の収まらない行は追加ページへ分割。タイトルは従来どおり最大2行 |
 
 ## Spikeとローカル資産
 
@@ -172,17 +179,17 @@ Drive保存の状態表示はPiPと独立しています。連打はボタン無
 
 既定の待受は引き続き `0.0.0.0:8782` です。起動時にlocalhostと検出できたLAN IPv4のURLを表示します。複数候補があれば外向きルートのアドレスを先頭にし、他の候補も表示します。検出失敗やexpected IPv4不一致は警告のみで起動を継続します。
 
-固定対象は現在の `192.168.68.54`、使用NICはASIX USB Ethernet（MAC `9C-69-D3-80-BF-96`）として確認しました。これは2026-10-17の確認値で、DHCP予約前には再確認してください。ルーターのDHCP予約は今回変更していません。Windows側の固定IP・ファイアウォール設定も変更していません。
+**`server.json` の `allowed_origins` と `expected_ipv4` は、サーバーPCの現在のLAN IPv4アドレスに合わせてください。** アドレスは起動ログの `LAN:` または `ipconfig` で確認します。PCの変更やDHCPで変わった場合は両方を更新し、サーバーを再起動します。`allowed_origins` が古いままだと、そのLAN URLからはDrive保存とメモ同期を利用できません。ルーターのDHCP予約とWindows側の固定IP・ファイアウォールは、このアプリからは設定しません。
 
-設定ファイルは `%LOCALAPPDATA%\DQW-Memo\server.json` です。以下は配置例で、今回この実設定ファイルは作成していません。
+設定ファイルは `%LOCALAPPDATA%\DQW-Memo\server.json` です。以下は配置例です。`<PCのLAN IPv4アドレス>` は2か所とも実際の値に置き換えます。置き換えないとサーバーは起動しません。
 
 ```json
 {
-  "expected_ipv4": "192.168.68.54",
+  "expected_ipv4": "<PCのLAN IPv4アドレス>",
   "allowed_origins": [
     "http://localhost:8782",
     "http://127.0.0.1:8782",
-    "http://192.168.68.54:8782"
+    "http://<PCのLAN IPv4アドレス>:8782"
   ],
   "max_upload_bytes": 67108864
 }
@@ -210,7 +217,7 @@ python -m venv "$env:LOCALAPPDATA\DQW-Memo\venv"
 & "$env:LOCALAPPDATA\DQW-Memo\venv\Scripts\python.exe" server/render_server.py --host 0.0.0.0 --port 8782
 ```
 
-6. 上記server.jsonでアクセス元Originを許可してから、「Google Driveへ保存」を押します。初回のみサーバーPCの既定ブラウザが開くため、そのPCでGoogleログインと許可を行います。iPhoneから保存を始めても、初回認証はPC側です。認証待ちは180秒で終了し、やり直せます。
+6. 上記server.jsonでアクセス元Originを許可してから、Editorの「Google Driveへ保存」または一覧の「今すぐ同期」を押します。初回のみサーバーPCの既定ブラウザが開くため、そのPCでGoogleログインと許可を行います。iPhoneから保存を始めても、初回認証はPC側です。認証待ちは180秒で終了し、やり直せます。
 
 OAuthはAuthorization Code＋PKCE（S256）＋state検証、scopeは **`https://www.googleapis.com/auth/drive.file`のみ**です。redirect URIはDesktop app用の `http://127.0.0.1:<一時空きポート>/` です。8782やLAN IPへ固定せず、DesktopクライアントにはWebアプリ用のredirect URI登録やJavaScript Origin登録を行いません。一時ポートはOAuth専用で、アプリの通常ポートは8782のままです。
 
@@ -232,21 +239,37 @@ OAuthはAuthorization Code＋PKCE（S256）＋state検証、scopeは **`https://
     drive.json
 ```
 
-`token.json`はtoken／refresh token、`drive.json`はfolder IDとmemo ID→file ID対応です。初回認証・保存時に必要なファイルを作成します。repo内の保存先は拒否し、設定書込は一時ファイルから置換します。ファイルはJSONの平文なので、Windowsのユーザープロファイルのアクセス権で保護される場所を使用してください。今回ユーザーの実token・設定ファイルは作成していません。
+`token.json`はtoken／refresh token、`drive.json`はfolder ID、memo ID→動画のfile ID対応、`memos.json` のfile IDです。初回認証・保存時に必要なファイルを作成します。repo内の保存先は拒否し、設定書込は一時ファイルから置換します。ファイルはJSONの平文なので、Windowsのユーザープロファイルのアクセス権で保護される場所を使用してください。今回ユーザーの実token・設定ファイルは作成していません。
 
 最初の保存でアプリ自身がマイドライブ直下へ「DQW-Memo」を作成します。同名の手動作成フォルダは検索も流用もしません。以降は保存したfolder IDを使います。フォルダが削除済みなら再作成します。
 
 同一memo IDは同一file IDの動画とファイル名を更新します。動画が削除済み／ゴミ箱内／更新時404なら新規作成して対応を更新します。403・5xx・通信失敗は新規作成へ切り替えずエラーを表示します。サーバー内のロックで同時保存・token更新・対応情報の書込を直列化します。同じgoogleディレクトリを複数サーバープロセスから同時利用する構成は対象外です。
 
-メモ自体は引き続きブラウザ・OriginごとのlocalStorageです。PCとiPhone間のメモ同期や、LAN URL変更時のブラウザ保存データ移行は今回追加していません。
+### メモのDrive同期
+
+メモはブラウザ・OriginごとのlocalStorageに保存したうえで、Driveの `DQW-Memo/memos.json` と同期します。同じサーバーを使うPCとiPhoneで同じメモを扱えます。LAN URLが変わってlocalStorageが空になっても、変更後のOriginを許可すればDriveから読み戻します。
+
+- **初回は手動**：Driveに `memos.json` がない間は自動で作成しません。一覧の「今すぐ同期」を押すと、必要に応じてGoogle認証を行い、最初のアップロードをします。
+- **以降は自動**：`memos.json` があれば、ページを開いたときに読み込んでマージし、差分があれば保存します。メモの保存・削除後は約2秒待って同期します。「今すぐ同期」はいつでも使えます。
+- **他端末の変更**：開いたままの画面には自動で届きません。再読み込みするか「今すぐ同期」を押すと取り込みます。
+- **同期する内容**：メモのID・タイトル・本文・表示秒数・更新日時と、削除記録（ID・削除日時）。MP4は対象外で、従来どおり「Google Driveへ保存」を押したときだけ送信します。
+- **マージ**：メモごとに更新日時が新しい方を採用し、同時刻ならDrive側を採用します。同じメモを2台で編集した場合、古い方の編集は残りません。
+- **削除**：削除記録で他端末にも反映します。削除後に更新されたメモは残します。90日を過ぎた削除記録は次回保存時に除くため、それ以上同期していない端末からは削除済みメモが戻る場合があります。
+- **競合**：保存時にDrive側が更新されていれば409を返し、読み直してマージしたうえで1回だけ再試行します。
+- **失敗時**：メモは端末内に残り、一覧に「未同期（端末内には保存済み）」と理由を表示します。読み込みに失敗した場合や `memos.json` を解釈できない場合は、Drive側を上書きしません。
+- **自動同期の停止**：画面に停止設定はありません。Driveの `memos.json` を削除すると、次に「今すぐ同期」を押すまでアップロードしません。
+
+サーバーは `memos.json` をfile IDで管理します。IDが不明なら、アプリが付けた識別情報を持つ同名ファイルを探して引き継ぎます。
 
 ### Drive APIと制限
 
 - `POST /api/drive/status`：接続・認証進行状態のみ。tokenやfile ID対応表は返しません。
 - `POST /api/drive/auth/start`：PCブラウザの認証をバックグラウンド開始。未設定なら準備手順を案内します。
 - `POST /api/drive/upload`：FormDataの`memoId`・`title`・`video`。既存のrender APIとは別です。
+- `POST /api/drive/memos/load`：`memos.json` の内容を返します。なければ `exists: false` を返し、Driveには何も作成しません。
+- `POST /api/drive/memos/save`：JSONの`version`（1）・`memos`・`deleted`・`baseUpdatedAt`。`baseUpdatedAt` がDrive側の `updatedAt` と異なれば409（`MEMOS_CONFLICT`）です。
 
-全APIで許可Originが必須です。uploadは既定64MiB（multipart全体）、受信タイムアウト120秒、Google HTTPは60秒、フロントの各API要求は180秒です。MP4のMIME／ヘッダー、UTF-8、必須項目・重複項目・サイズを検証します。日本語ファイル名、禁止文字・Windows予約名、長さ制限、空タイトルの日時名に対応します。動画は既存の1周分MP4と同一bytesで、Drive用の再エンコードはしません。
+全APIで許可Originが必須です。uploadは既定64MiB（multipart全体）、メモ保存は16MiB固定、受信タイムアウトはどちらも120秒、Google HTTPは60秒、フロントの各API要求は180秒です。MP4のMIME／ヘッダー、UTF-8、必須項目・重複項目・サイズを検証します。日本語ファイル名、禁止文字・Windows予約名、長さ制限、空タイトルの日時名に対応します。動画は既存の1周分MP4と同一bytesで、Drive用の再エンコードはしません。
 
 ### 実装時点の検証範囲（実接続前）
 

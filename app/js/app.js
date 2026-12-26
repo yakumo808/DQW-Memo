@@ -1,12 +1,12 @@
 import { copyText } from './ui/clipboard.js';
 import { state } from './core/app_state.js';
-import { ListUI, DEV_VERSION } from './ui/list.js';
-import { EditorUI } from './ui/editor.js';
-import { MemoRepository } from './api.js';
+import { ListUI, DEV_VERSION } from './ui/list.js?v=0.9.1';
+import { EditorUI } from './ui/editor.js?v=0.9.1';
+import { MemoRepository } from './api.js?v=0.9.1';
 import { VideoPipController } from './core/video_pip.js';
-import { createMemoVideoSource } from './core/memo_video.js';
-import { connectDrive, loadMemosFromDrive, saveMemosToDrive, saveVideoToDrive } from './core/google_drive_client.js';
-import { createMemoSync } from './core/memo_sync.js';
+import { createMemoVideoSource } from './core/memo_video.js?v=0.9.1';
+import { connectDrive, loadMemosFromDrive, saveMemosToDrive, saveVideoToDrive } from './core/google_drive_client.js?v=0.9.1';
+import { createMemoSync } from './core/memo_sync.js?v=0.9.1';
 import { VideoCache } from './core/video_cache.js';
 // 案A floating / captureStream は保持・既定OFF
 

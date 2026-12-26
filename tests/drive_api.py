@@ -161,6 +161,27 @@ class DriveAPI(unittest.TestCase):
             self.assertIn(str(renderer.DEFAULT_FONT), out.getvalue())
             self.assertIn('192.0.2.11', out.getvalue())
 
+    def test_static_ui_revalidates(self):
+        for path in ('/', '/index.html', '/app/js/app.js?v=0.9.1', '/app/css/style.css?v=0.9.1'):
+            status, headers, _ = self.request(path, method='GET')
+            self.assertEqual((status, headers.get_all('Cache-Control')), (200, ['no-cache']), path)
+            self.assertEqual(headers['Access-Control-Allow-Origin'], '*')
+            req = Request(self.origin + path, headers={'If-Modified-Since': headers['Last-Modified']})
+            with self.assertRaises(HTTPError) as caught:
+                urlopen(req, timeout=5)
+            with caught.exception as response:
+                self.assertEqual((response.status, response.headers.get_all('Cache-Control')), (304, ['no-cache']), path)
+
+    def test_api_and_video_cache_headers_unchanged(self):
+        with tempfile.TemporaryDirectory(prefix='dqw-videos-') as tmp:
+            (Path(tmp) / 'job').mkdir()
+            (Path(tmp) / 'job' / 'generated.mp4').write_bytes(b'video')
+            with patch.object(renderer, 'JOBS_DIR', Path(tmp)):
+                for path, method, expected in (('/api/drive/status', 'POST', 200), ('/api/render', 'POST', 400),
+                                               ('/videos/job.mp4', 'GET', 200)):
+                    status, headers, _ = self.request(path, body=b'{', content_type='application/json', method=method)
+                    self.assertEqual((status, set(headers.get_all('Cache-Control'))), (expected, {'no-store'}), path)
+
     def test_static_localhost_and_current_lan(self):
         addresses = server_config.lan_ipv4s()
         if not addresses: self.skipTest('No LAN IPv4 available')

@@ -1,5 +1,5 @@
 // @ts-check
-import { MemoRepository } from '../api.js';
+import { MemoRepository } from '../api.js?v=0.9.1';
 
 // Update manually at development milestones to identify the loaded UI build.
 export const DEV_VERSION = 'v0.9.1-dev';

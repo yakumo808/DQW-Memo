@@ -345,6 +345,9 @@ class RenderHandler(SimpleHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            # Revalidate the UI on every load; unchanged files still answer 304.
+            if self.command in ('GET', 'HEAD') and urlsplit(self.path).path.endswith(('/', '.html', '.js', '.css')):
+                self.send_header('Cache-Control', 'no-cache')
         super().end_headers()
 
     def do_OPTIONS(self) -> None:

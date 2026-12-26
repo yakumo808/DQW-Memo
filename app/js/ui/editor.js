@@ -1,6 +1,6 @@
 import { copyText } from './clipboard.js';
 // @ts-check
-import { MemoRepository } from '../api.js';
+import { MemoRepository } from '../api.js?v=0.9.1';
 
 /**
  * メモ編集画面

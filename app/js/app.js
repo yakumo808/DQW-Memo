@@ -5,7 +5,8 @@ import { EditorUI } from './ui/editor.js';
 import { MemoRepository } from './api.js';
 import { VideoPipController } from './core/video_pip.js';
 import { createMemoVideoSource } from './core/memo_video.js';
-import { saveVideoToDrive } from './core/google_drive_client.js';
+import { connectDrive, loadMemosFromDrive, saveMemosToDrive, saveVideoToDrive } from './core/google_drive_client.js';
+import { createMemoSync } from './core/memo_sync.js';
 import { VideoCache } from './core/video_cache.js';
 // 案A floating / captureStream は保持・既定OFF
 
@@ -19,6 +20,19 @@ const videoCache = new VideoCache({ touchOnRead: CACHE_ACCESS_TOUCH_ENABLED });
 
 /** @type {{ setStatus?: function, setPipLabel?: function } | null} */
 let editorApi = null;
+
+let listApi = null;
+let syncStatus = { state: 'pending', text: '未同期' };
+const memoSync = createMemoSync({
+  repository: MemoRepository,
+  api: { connect: connectDrive, load: loadMemosFromDrive, save: saveMemosToDrive },
+  onStatus: status => {
+    syncStatus = status;
+    listApi?.setSyncStatus(status);
+  },
+  onMerged: () => listApi?.refresh()
+});
+MemoRepository.onChange = () => memoSync.schedule();
 
 const renderState = {
   status: 'idle', // idle, checking, rendering, waiting-pip, ready, error
@@ -376,11 +390,12 @@ async function startPreparedPip(request) {
 
 const render = () => {
   editorApi = null;
+  listApi = null;
   invalidateReadyState();
   appContainer.innerHTML = '';
 
   if (state.currentView === 'list') {
-    ListUI(appContainer, (id) => {
+    listApi = ListUI(appContainer, (id) => {
       if (!id) {
         const newMemo = { title: '', content: '' };
         const saved = MemoRepository.save(newMemo);
@@ -395,7 +410,8 @@ const render = () => {
       state.selectedMemo = null;
       editorDraft = normalizeDraft({ title: '', content: '' });
       invalidateReadyState();
-    });
+    }, () => memoSync.sync(true));
+    listApi.setSyncStatus(syncStatus);
     return;
   }
 
@@ -481,6 +497,7 @@ log(`ENV userAgent=${diagnosticUa}`);
 log(`ENV platform=${navigator.platform || 'unknown'} iOS=${(/(?:CPU(?: iPhone)? OS|iPhone OS) ([\d_]+)/.exec(diagnosticUa) || [])[1] || 'unknown'}`);
 
 render();
+memoSync.sync();
 
 
 // Capture text before feedback; preserve line breaks even while details is closed.

@@ -7,11 +7,15 @@ export const DEV_VERSION = 'v0.9.0-dev';
 /**
  * メモ一覧を表示するコンポーネント
  */
-export function ListUI(container, onSelect, onDeleted = () => {}) {
+export function ListUI(container, onSelect, onDeleted = () => {}, onSync = () => {}) {
   container.innerHTML = `
     <div class="card">
       <h1 class="app-title memo-heading">DQWメモ <small class="dev-version">${DEV_VERSION}</small></h1>
       <button id="btn-new" class="btn btn-primary">新規メモ</button>
+      <div class="sync-row">
+        <span id="sync-status" class="sync-status" role="status" aria-live="polite">未同期</span>
+        <button id="btn-sync" class="btn btn-ghost" type="button">今すぐ同期</button>
+      </div>
       <div id="memo-list-container"></div>
     </div>
   `;
@@ -163,5 +167,18 @@ export function ListUI(container, onSelect, onDeleted = () => {}) {
     onSelect(null);
   });
 
+  const syncStatus = container.querySelector('#sync-status');
+  const btnSync = container.querySelector('#btn-sync');
+  btnSync.addEventListener('click', () => onSync());
+
   render();
+
+  return {
+    refresh: render,
+    setSyncStatus: ({ state, text }) => {
+      syncStatus.textContent = text;
+      syncStatus.dataset.state = state;
+      btnSync.disabled = state === 'syncing';
+    }
+  };
 }

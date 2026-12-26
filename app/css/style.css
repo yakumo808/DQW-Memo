@@ -244,3 +244,10 @@ input, textarea {
 
 #drive-status { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; line-height: 1.5; min-width: 0; }
 #drive-open:not([hidden]) { display: flex; align-items: center; min-height: 48px; color: var(--primary); }
+
+/* Drive memo sync: compact row on the list screen. */
+.sync-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.sync-status { min-width: 0; font-size: .75rem; line-height: 1.4; color: var(--text-muted); overflow-wrap: anywhere; }
+.sync-status[data-state="error"] { color: #fca5a5; }
+.sync-row .btn { flex-shrink: 0; width: auto; min-height: 44px; margin: 0; padding: 8px 14px; font-size: .875rem; }
+.sync-row .btn:disabled { opacity: .5; cursor: default; }

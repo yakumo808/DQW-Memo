@@ -1,4 +1,4 @@
-// Tokens stay on the server. This module only sends a completed MP4 Blob.
+// Tokens stay on the server. This module only sends a completed MP4 Blob and the memo JSON.
 async function request(path, options = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 180000);
@@ -14,7 +14,7 @@ async function request(path, options = {}) {
   } finally { clearTimeout(timeout); }
 }
 
-export async function saveVideoToDrive(blob, memo, setStatus = () => {}) {
+export async function connectDrive(setStatus = () => {}) {
   let status = await request('/api/drive/status', { method: 'POST' });
   if (!status.connected) {
     setStatus('Google Driveへの接続が必要です。自宅PCのブラウザで認証してください');
@@ -29,6 +29,16 @@ export async function saveVideoToDrive(blob, memo, setStatus = () => {}) {
     if (!status.connected) throw new Error('Google認証が完了しませんでした。再試行してください');
     setStatus('Google Drive 接続完了');
   }
+}
+
+export const loadMemosFromDrive = () => request('/api/drive/memos/load', { method: 'POST' });
+
+export const saveMemosToDrive = payload => request('/api/drive/memos/save', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+});
+
+export async function saveVideoToDrive(blob, memo, setStatus = () => {}) {
+  await connectDrive(setStatus);
   const body = new FormData();
   body.append('memoId', String(memo.id));
   body.append('title', memo.title || '');

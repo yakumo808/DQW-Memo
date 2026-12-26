@@ -73,7 +73,8 @@ export function EditorUI(container, memo, callbacks) {
   function saveCurrentMemo() {
     const values = { title: titleInput.value, content: contentInput.value,
       pageSeconds: Number(seconds.value) };
-    const saved = localMemoId ? MemoRepository.update(localMemoId, values) : MemoRepository.save(values);
+    // 編集中に他端末の削除が同期された場合は、入力を失わないよう新規メモとして保存する
+    const saved = (localMemoId && MemoRepository.update(localMemoId, values)) || MemoRepository.save(values);
     if (!saved) throw new Error('ローカルメモを保存できませんでした');
     localMemoId = saved.id;
     return saved;

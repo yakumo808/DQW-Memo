@@ -5,12 +5,14 @@ import sys
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
-from google_drive import GoogleDrive, DriveError, SCOPE, atomic_json, filename
+from google_drive import (GoogleDrive, DriveError, SCOPE, MAX_MEMO_CONTENT, atomic_json, filename,
+                          prune_tombstones, validate_memos)
 from server_config import outside_repo, load_config, startup_urls, REPO_ROOT
 
 
@@ -128,6 +130,164 @@ class DriveTests(unittest.TestCase):
     def test_repository_storage_rejected(self):
         with self.assertRaises(ValueError): GoogleDrive(REPO_ROOT / 'token-folder')
         with self.assertRaises(ValueError): atomic_json(REPO_ROOT / 'token.json', {})
+
+
+class FakeFiles:
+    """In-memory Drive files resource; records nothing outside this process."""
+    def __init__(self):
+        self.items, self.queries, self.fail = {}, [], {}
+
+    def call(self, name, action):
+        def execute():
+            if name in self.fail: raise http_error(self.fail[name])
+            return action()
+        return Mock(execute=execute)
+
+    def item(self, file_id):
+        if file_id not in self.items: raise http_error(404)
+        return self.items[file_id]
+
+    def get(self, fileId, fields):
+        return self.call('get', lambda: {'id': fileId, **{k: v for k, v in self.item(fileId).items() if k != 'data'}})
+
+    def get_media(self, fileId):
+        return self.call('get_media', lambda: self.item(fileId)['data'])
+
+    def list(self, q, orderBy, fields):
+        self.queries.append(q)
+        return self.call('list', lambda: {'files': [{'id': i, 'parents': v['parents']} for i, v in self.items.items()
+            if v.get('appProperties') == {'dqwmemo': 'memos'} and v['name'] == 'memos.json' and not v['trashed']]})
+
+    def create(self, body, fields, media_body=None):
+        def action():
+            file_id = f'file{len(self.items)}'
+            self.items[file_id] = {**body, 'trashed': False, 'data': media_body}
+            return {'id': file_id}
+        return self.call('create', action)
+
+    def update(self, fileId, media_body, fields):
+        def action():
+            self.item(fileId)['data'] = media_body
+            return {'id': fileId}
+        return self.call('update', action)
+
+
+class MemosTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='dqw-memos-')
+        self.addCleanup(self.temp.cleanup)
+        self.files = FakeFiles()
+        self.drive = self.server('one')
+
+    def server(self, name):
+        drive = GoogleDrive(Path(self.temp.name) / name)
+        drive._service = lambda: (Mock(files=lambda: self.files), lambda stream, **kw: stream.read())
+        return drive
+
+    def payload(self, base=None, content='本文', deleted=()):
+        return {'version': 1, 'baseUpdatedAt': base, 'deleted': list(deleted), 'memos': [
+            {'id': '1', 'title': '攻略', 'content': content, 'pageSeconds': 3, 'updated': '2026-12-27T00:00:00.000Z'}]}
+
+    def memos(self):
+        return [i for i, v in self.files.items.items() if v['name'] == 'memos.json']
+
+    def assertCode(self, code, status, action, *args):
+        with self.assertRaises(DriveError) as error: action(*args)
+        self.assertEqual((error.exception.code, error.exception.status), (code, status))
+
+    def test_load_missing_creates_nothing(self):
+        self.assertEqual(self.drive.load_memos(), {'ok': True, 'exists': False})
+        self.assertEqual(self.files.items, {})
+
+    def test_create_load_update_same_file(self):
+        first = self.drive.save_memos(self.payload())['updatedAt']
+        file_id, = self.memos()
+        item = self.files.items[file_id]
+        self.assertEqual(item['appProperties'], {'dqwmemo': 'memos'})
+        self.assertEqual(self.files.items[item['parents'][0]]['name'], 'DQW-Memo')
+        self.assertEqual(json.loads((self.drive.directory / 'drive.json').read_text())['memosFileId'], file_id)
+        loaded = self.drive.load_memos()
+        self.assertEqual((loaded['exists'], loaded['updatedAt'], loaded['memos'][0]['content']), (True, first, '本文'))
+        second = self.drive.save_memos(self.payload(first, '更新'))['updatedAt']
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.memos(), [file_id])
+        self.assertEqual(self.drive.load_memos()['memos'][0]['content'], '更新')
+
+    def test_conflict_never_writes(self):
+        first = self.drive.save_memos(self.payload())['updatedAt']
+        self.drive.save_memos(self.payload(first, '他端末'))
+        for base in (first, None):
+            self.assertCode('MEMOS_CONFLICT', 409, self.drive.save_memos, self.payload(base, '古い端末'))
+        self.assertEqual(self.drive.load_memos()['memos'][0]['content'], '他端末')
+        self.files.items[self.memos()[0]]['trashed'] = True
+        self.assertCode('MEMOS_CONFLICT', 409, self.drive.save_memos, self.payload(first))
+
+    def test_new_server_finds_existing_file(self):
+        base = self.drive.save_memos(self.payload())['updatedAt']
+        other = self.server('two')
+        self.assertEqual(other.load_memos()['updatedAt'], base)
+        self.assertIn("appProperties has { key='dqwmemo' and value='memos' }", self.files.queries[-1])
+        other.save_memos(self.payload(base, '別サーバー'))
+        self.assertEqual(len(self.memos()), 1)
+
+    def test_video_upload_and_memos_share_folder_state(self):
+        self.drive.save_memos(self.payload())
+        self.files.update = Mock(side_effect=AssertionError('no video exists yet'))
+        self.drive.upload('1', '攻略', b'video')
+        state = json.loads((self.drive.directory / 'drive.json').read_text())
+        self.assertEqual(state['memosFileId'], self.memos()[0])
+        self.assertEqual(self.files.items[state['files']['1']]['parents'], [state['folderId']])
+        self.assertEqual(len(self.files.items), 3)
+
+    def test_unreadable_drive_file_is_not_overwritten(self):
+        self.drive.save_memos(self.payload())
+        item = self.files.items[self.memos()[0]]
+        for data in (b'broken', b'{"version": 2}', b'\xff'):
+            item['data'] = data
+            self.assertCode('INVALID_MEMOS_FILE', 502, self.drive.load_memos)
+            self.assertCode('INVALID_MEMOS_FILE', 502, self.drive.save_memos, self.payload())
+            self.assertEqual(item['data'], data)
+
+    def test_drive_errors_do_not_create_second_file(self):
+        base = self.drive.save_memos(self.payload())['updatedAt']
+        for name in ('get', 'get_media', 'update'):
+            self.files.fail = {name: 500}
+            self.assertCode('DRIVE_FAILED', 502, self.drive.save_memos, self.payload(base))
+        self.assertEqual(len(self.memos()), 1)
+        self.files.fail = {'get': 401}
+        self.assertCode('AUTH_REQUIRED', 401, self.drive.load_memos)
+
+    def test_tombstones_pruned_on_save(self):
+        now = datetime.now(timezone.utc)
+        recent, old = [{'id': name, 'deletedAt': (now - timedelta(days=days)).isoformat()} for name, days in (('a', 89), ('b', 91))]
+        self.drive.save_memos(self.payload(deleted=[recent, old]))
+        self.assertEqual(self.drive.load_memos()['deleted'], [recent])
+        exact = {'id': 'c', 'deletedAt': (now - timedelta(days=90)).isoformat()}
+        self.assertEqual(prune_tombstones([exact, old], now), [exact])
+
+    def test_half_emoji_does_not_block_sync(self):
+        self.drive.save_memos(self.payload(content='a\ud83d'))
+        self.assertEqual(self.drive.load_memos()['memos'][0]['content'], 'a?')
+
+    def test_validation(self):
+        document = self.payload()
+        document['extra'] = document['memos'][0]['extra'] = 'dropped'
+        clean = validate_memos(document)
+        self.assertEqual(set(clean), {'version', 'memos', 'deleted'})
+        self.assertNotIn('extra', clean['memos'][0])
+        bad = [[], None, {**self.payload(), 'version': 2}, {**self.payload(), 'version': True},
+               {**self.payload(), 'memos': {}}, {**self.payload(), 'deleted': None},
+               {**self.payload(), 'memos': self.payload()['memos'] * 2},
+               {**self.payload(), 'deleted': [{'id': 'x', 'deletedAt': 'yesterday'}]},
+               {**self.payload(), 'baseUpdatedAt': 5}]
+        for key, value in [('id', 1), ('id', ''), ('title', None), ('content', 'x' * (MAX_MEMO_CONTENT + 1)),
+                           ('pageSeconds', 6), ('pageSeconds', '3'), ('updated', '2026-12-27T00:00:00'), ('updated', None)]:
+            item = self.payload()
+            item['memos'][0][key] = value
+            bad.append(item)
+        for item in bad:
+            with self.subTest(item=str(item)[:80]): self.assertCode('INVALID_MEMOS', 400, self.drive.save_memos, item)
+        self.assertEqual(self.files.items, {})
 
 
 class OAuthTests(unittest.TestCase):

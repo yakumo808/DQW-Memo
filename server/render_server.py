@@ -41,13 +41,13 @@ _SERVER_DIR = str(Path(__file__).resolve().parent)
 if _SERVER_DIR not in sys.path:
     sys.path.insert(0, _SERVER_DIR)
 from server_config import load_config, startup_urls
-from google_drive import GoogleDrive, DriveError
+from google_drive import GoogleDrive, DriveError, MAX_MEMOS_BYTES
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LOCALAPPDATA = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
 APP_DIR = LOCALAPPDATA / "DQW-Memo"
 JOBS_DIR = APP_DIR / "render-jobs"
-DEFAULT_FONT = Path(r"C:/Windows/Fonts/NotoSansJP-VF.ttf")
+DEFAULT_FONT = Path(os.environ.get("DQW_MEMO_FONT") or r"C:/Windows/Fonts/NotoSansJP-VF.ttf")
 FFMPEG = os.environ.get("FFMPEG", "ffmpeg")
 PORT_DEFAULT = 8782
 HOST_DEFAULT = "0.0.0.0"
@@ -458,12 +458,36 @@ class RenderHandler(SimpleHTTPRequestHandler):
             elif path == '/api/drive/upload':
                 memo_id, title, video = self._read_drive_upload()
                 self._send_json(HTTPStatus.OK, drive.upload(memo_id, title, video))
+            elif path == '/api/drive/memos/load':
+                self._send_json(HTTPStatus.OK, drive.load_memos())
+            elif path == '/api/drive/memos/save':
+                self._send_json(HTTPStatus.OK, drive.save_memos(self._read_drive_memos()))
             else:
                 self._send_json(HTTPStatus.NOT_FOUND, {'ok': False, 'errorCode': 'NOT_FOUND', 'message': 'Not found'})
         except DriveError as exc:
             self._send_json(exc.status, {'ok': False, 'errorCode': exc.code, 'message': str(exc)})
         except (OSError, ValueError):
             self._send_json(HTTPStatus.BAD_REQUEST, {'ok': False, 'errorCode': 'INVALID_REQUEST', 'message': 'Drive要求を処理できませんでした'})
+
+    def _read_drive_memos(self):
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+        except ValueError:
+            length = 0
+        if length <= 0 or self.headers.get('Transfer-Encoding'):
+            raise DriveError('INVALID_LENGTH', 'Content-Lengthが必要です')
+        if length > MAX_MEMOS_BYTES:
+            raise DriveError('PAYLOAD_TOO_LARGE', 'メモの送信サイズ上限を超えています', 413)
+        if self.headers.get_content_type() != 'application/json':
+            raise DriveError('INVALID_CONTENT_TYPE', 'application/jsonが必要です')
+        self.connection.settimeout(120)
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            raise DriveError('INCOMPLETE_UPLOAD', 'メモの受信が完了しませんでした')
+        try:
+            return json.loads(raw.decode('utf-8'))
+        except (ValueError, RecursionError):
+            raise DriveError('INVALID_JSON', '不正なJSONです')
 
     def _read_drive_upload(self):
         limit = self.server.app_config['max_upload_bytes']
@@ -567,6 +591,7 @@ def main() -> int:
     print(f"repo root: {args.root}")
     print(f"jobs dir:  {JOBS_DIR}")
     print(f"ffmpeg:    {FFMPEG}")
+    print(f"font:      {DEFAULT_FONT}" + ("" if DEFAULT_FONT.is_file() else " (WARNING: not found)"))
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -1,6 +1,8 @@
 """Real local HTTP requests, mocked Drive boundary; never calls Google."""
+import importlib.util
 import json
 import io
+import os
 import sys
 import tempfile
 import threading
@@ -86,6 +88,48 @@ class DriveAPI(unittest.TestCase):
             self.assertEqual(status, expected)
         self.drive.upload.assert_not_called()
 
+    def test_memos_load_and_save(self):
+        self.drive.load_memos.return_value = {'ok': True, 'exists': False}
+        status, headers, data = self.request('/api/drive/memos/load')
+        self.assertEqual((status, json.loads(data)), (200, {'ok': True, 'exists': False}))
+        self.assertEqual(headers['Access-Control-Allow-Origin'], self.origin)
+        self.drive.save_memos.return_value = {'ok': True, 'updatedAt': '2026-12-27T00:00:00Z'}
+        payload = {'version': 1, 'memos': [], 'deleted': [], 'baseUpdatedAt': None, 'note': '日本語'}
+        status, _, data = self.request('/api/drive/memos/save', body=json.dumps(payload).encode(), content_type='application/json')
+        self.assertEqual((status, json.loads(data)['updatedAt']), (200, '2026-12-27T00:00:00Z'))
+        self.drive.save_memos.assert_called_once_with(payload)
+
+    def test_memos_origin_guard_and_post_only(self):
+        for path in ('/api/drive/memos/load', '/api/drive/memos/save'):
+            for origin in (None, 'null', 'https://evil.example'):
+                for method in ('POST', 'OPTIONS'):
+                    status, headers, _ = self.request(path, origin, b'{}', 'application/json', method)
+                    self.assertEqual(status, 403)
+                    self.assertIsNone(headers['Access-Control-Allow-Origin'])
+            self.assertEqual(self.request(path, method='GET')[0], 405)
+        self.drive.load_memos.assert_not_called()
+        self.drive.save_memos.assert_not_called()
+
+    def test_memos_save_rejects_bad_requests_and_reports_conflict(self):
+        path = '/api/drive/memos/save'
+        for raw, ctype, expected in [(b'', 'application/json', 400), (b'{', 'application/json', 400),
+                                     (b'\xff', 'application/json', 400), (b'{}', 'text/plain', 400)]:
+            self.assertEqual(self.request(path, body=raw, content_type=ctype)[0], expected)
+        with patch.object(renderer, 'MAX_MEMOS_BYTES', 10):
+            self.assertEqual(self.request(path, body=b'{"a": 12345}', content_type='application/json')[0], 413)
+        self.drive.save_memos.assert_not_called()
+        self.drive.save_memos.side_effect = renderer.DriveError('MEMOS_CONFLICT', 'conflict', 409)
+        status, _, data = self.request(path, body=b'{}', content_type='application/json')
+        self.assertEqual((status, json.loads(data)['errorCode']), (409, 'MEMOS_CONFLICT'))
+
+    def test_font_environment_override(self):
+        spec = importlib.util.spec_from_file_location('font_renderer', renderer.__file__)
+        for value, expected in (('X:/fonts/custom.ttf', 'X:/fonts/custom.ttf'), ('', 'C:/Windows/Fonts/NotoSansJP-VF.ttf')):
+            with patch.dict(os.environ, {'DQW_MEMO_FONT': value}):
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+            self.assertEqual(module.DEFAULT_FONT, Path(expected))
+
     def test_setup_error_and_auth_post_only(self):
         self.drive.start_auth.side_effect = renderer.DriveError('SETUP_REQUIRED', 'setup required', 503)
         status, _, data = self.request('/api/drive/auth/start')
@@ -114,6 +158,7 @@ class DriveAPI(unittest.TestCase):
             self.assertEqual(make_server.call_args.args[0], ('0.0.0.0', 8782))
             server.serve_forever.assert_called_once()
             self.assertIn('WARNING', out.getvalue())
+            self.assertIn(str(renderer.DEFAULT_FONT), out.getvalue())
             self.assertIn('192.0.2.11', out.getvalue())
 
     def test_static_localhost_and_current_lan(self):
